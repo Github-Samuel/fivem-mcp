@@ -35,11 +35,19 @@ export function registerEntities(server) {
         plate: z.string().optional(),
         performance: z.literal('max').optional().describe('mods: fit the best engine, brakes, transmission, suspension, armour and turbo.'),
         mods: z.record(z.number()).optional().describe('mods: named or numeric slots, e.g. { "engine": 3, "spoiler": 1 }.'),
-        colours: z.object({ primary: z.number(), secondary: z.number() }).optional(),
+        colours: z
+          .object({ primary: z.number(), secondary: z.number() })
+          .partial()
+          .optional()
+          .describe('Either colour may be given alone; the other keeps its current value.'),
         livery: z.number().int().optional(),
         wheelType: z.number().int().optional(),
         windowTint: z.number().int().optional(),
-        neon: z.object({ r: z.number(), g: z.number(), b: z.number() }).optional(),
+        neon: z
+          .object({ enabled: z.boolean(), r: z.number(), g: z.number(), b: z.number() })
+          .partial()
+          .optional()
+          .describe('Lights on unless enabled is false, which is the only way to switch neon off.'),
         extras: z.record(z.boolean()).optional().describe('extras: { "1": true, "2": false }.'),
         open: z.boolean().optional().describe('doors: false to shut. Default open.'),
         locked: z.boolean().optional().describe('lock: default true.'),

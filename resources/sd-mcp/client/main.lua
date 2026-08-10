@@ -259,7 +259,14 @@ Methods.get_state = function(args)
         return { key = args.key, value = bag[args.key] }
     end
 
-    return { value = bag }
+    -- A state bag is a userdata proxy, not a table: pairs() yields nothing, so
+    -- encoding it produces `[]` no matter how many keys are set. That reads as
+    -- "this entity has no state", which is wrong and unfalsifiable from here.
+    -- Say it is not enumerable instead, and point at the call that does work.
+    return {
+        value = bag,
+        note = 'state bags cannot be enumerated - `value` is always empty here. Pass a key to read one, which does work.',
+    }
 end
 
 Methods.heal = function()

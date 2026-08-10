@@ -67,6 +67,18 @@ export async function call(method, params = {}, options = {}) {
       if (payload.known) lines.push(`known methods: ${payload.known.join(', ')}`);
       if (payload.output?.length) lines.push('', 'output before the failure:', payload.output.join('\n'));
 
+      // A failed verb can still carry the detail that explains the failure -
+      // server.batch is the important case, where `error` only counts the
+      // failures and `result.results` says which call broke and why. Dropping it
+      // left "1 of 3 calls failed" as the entire diagnostic.
+      if (payload.result !== undefined && payload.result !== null) {
+        lines.push(
+          '',
+          'detail:',
+          typeof payload.result === 'string' ? payload.result : JSON.stringify(payload.result, null, 2),
+        );
+      }
+
       return fail(lines.join('\n'));
     }
 

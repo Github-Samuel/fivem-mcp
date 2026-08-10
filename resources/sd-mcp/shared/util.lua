@@ -155,6 +155,12 @@ end
 function SDMCP.round(value, places)
     if type(value) ~= 'number' then return value end
 
+    -- NaN and infinity are not representable in JSON, and cjson emits them as the
+    -- bare words NaN/Infinity - which makes the *entire* response unparseable on
+    -- the far side, reported as the useless "sd-mcp returned non-JSON". A single
+    -- bad coordinate should cost that one field, not the whole call. NaN ~= NaN.
+    if value ~= value or value == math.huge or value == -math.huge then return nil end
+
     local factor = 10 ^ (places or 2)
 
     return math.floor(value * factor + 0.5) / factor

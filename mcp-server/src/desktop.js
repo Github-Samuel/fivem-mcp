@@ -121,12 +121,22 @@ export async function captureWindow(options = {}) {
 
   const cropped = options.left !== undefined || options.width !== undefined;
 
-  const left = options.left ?? window.left;
-  const top = options.top ?? window.top;
-  const width = options.width ?? window.width;
-  const height = options.height ?? window.height;
+  // Window-relative, matching send_input, so a region read off a capture can be
+  // fed straight back in. These used to be treated as screen coordinates, which
+  // made the natural `left: 0, top: 0` crop resolve to (-752, -161) on a window
+  // that is not at the origin - an off-bitmap rectangle that made GDI+ throw and
+  // surfaced as a bare ENOENT for the file the script never got to write.
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-  const target = { width: Math.round(width * scale), height: Math.round(height * scale) };
+  const left = clamp(Math.round(options.left ?? 0), 0, window.width - 1);
+  const top = clamp(Math.round(options.top ?? 0), 0, window.height - 1);
+  const width = clamp(Math.round(options.width ?? window.width), 1, window.width - left);
+  const height = clamp(Math.round(options.height ?? window.height), 1, window.height - top);
+
+  const target = {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
 
   const script = `
 ${INTEROP}
@@ -160,7 +170,7 @@ if (-not $printed -or $uniform) {
 
 ${
   cropped
-    ? `$crop = $full.Clone((New-Object System.Drawing.Rectangle(${left - window.left}, ${top - window.top}, ${width}, ${height})), $full.PixelFormat)
+    ? `$crop = $full.Clone((New-Object System.Drawing.Rectangle(${left}, ${top}, ${width}, ${height})), $full.PixelFormat)
 $full.Dispose()
 $full = $crop`
     : ''
@@ -178,7 +188,17 @@ Write-Output $method
 
   const method = (await powershell(script)).trim();
 
-  const buffer = await fs.readFile(file);
+  let buffer;
+
+  try {
+    buffer = await fs.readFile(file);
+  } catch {
+    // The script writes the file last, so a missing file means a GDI+ step threw
+    // and PowerShell wrote the reason to stdout. Report that, not the ENOENT.
+    throw new Error(
+      `The capture script produced no image for the ${width}x${height} region at ${left},${top}. PowerShell said: ${method || '(nothing)'}`,
+    );
+  }
 
   await fs.rm(file, { force: true });
 

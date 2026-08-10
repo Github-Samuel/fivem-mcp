@@ -306,19 +306,28 @@ Methods.camera = function(args)
         local x, y, z = tonumber(args.x), tonumber(args.y), tonumber(args.z)
         if not x or not y or not z then return nil, 'x, y and z are required for camera set' end
 
-        SetCamCoord(handle, x, y, z)
+        -- Lua 5.4 keeps JSON integers as integers, and these camera natives want
+        -- floats: `rx = -15` arrives as an integer, SetCamRot corrupts the camera,
+        -- and GetCamCoord then answers NaN. Coerce everything to float first.
+        SetCamCoord(handle, x + 0.0, y + 0.0, z + 0.0)
 
         if lookAt then
-            PointCamAtCoord(handle, lookAt.x, lookAt.y, lookAt.z)
+            PointCamAtCoord(handle, lookAt.x + 0.0, lookAt.y + 0.0, lookAt.z + 0.0)
         elseif args.rx or args.rz then
             StopCamPointing(handle)
-            SetCamRot(handle, tonumber(args.rx) or 0.0, tonumber(args.ry) or 0.0, tonumber(args.rz) or 0.0, 2)
+            SetCamRot(
+                handle,
+                (tonumber(args.rx) or 0) + 0.0,
+                (tonumber(args.ry) or 0) + 0.0,
+                (tonumber(args.rz) or 0) + 0.0,
+                2
+            )
         end
     else
         return nil, ('unknown camera action: %s'):format(tostring(action))
     end
 
-    SetCamFov(handle, tonumber(args.fov) or 50.0)
+    SetCamFov(handle, (tonumber(args.fov) or 50) + 0.0)
     SetCamActive(handle, true)
     RenderScriptCams(true, args.smooth == true, tonumber(args.transitionMs) or 0, true, true)
 
@@ -448,9 +457,28 @@ Methods.marker = function(args)
         local x, y = tonumber(point.x), tonumber(point.y)
 
         if x and y then
-            markerSeq = markerSeq + 1
+            -- Honour a caller-supplied id so `marker clear { id = ... }` can name the
+            -- marker it created; only burn a sequence number when auto-naming. A single
+            -- args.id spread over several points would collide, so only the first point
+            -- takes it verbatim and the rest are suffixed.
+            local id = point.id or (#points == 1 and args.id or nil)
 
-            local id = ('m%d'):format(markerSeq)
+            if id then
+                id = tostring(id)
+            elseif args.id then
+                id = ('%s_%d'):format(args.id, #added + 1)
+            else
+                markerSeq = markerSeq + 1
+                id = ('m%d'):format(markerSeq)
+            end
+
+            -- Reusing an id replaces the old marker; drop its blip or it leaks on the map.
+            local previous = markers[id]
+
+            if previous and previous.blip and DoesBlipExist(previous.blip) then
+                RemoveBlip(previous.blip)
+            end
+
             local z = tonumber(point.z)
 
             if not z then
@@ -711,11 +739,14 @@ Methods.kvp = function(args)
             }
         end
 
+        -- A stored key has exactly one type, so the two getters that do not match it
+        -- throw "bad cast" rather than returning nil. Probe all three through `try`
+        -- and let the caller read whichever one came back.
         return {
             key = key,
-            string = GetResourceKvpString(key),
-            int = GetResourceKvpInt(key),
-            float = GetResourceKvpFloat(key),
+            string = try(GetResourceKvpString, key),
+            int = try(GetResourceKvpInt, key),
+            float = try(GetResourceKvpFloat, key),
         }
     end
 
@@ -727,7 +758,9 @@ Methods.kvp = function(args)
         elseif kind == 'float' then
             SetResourceKvpFloat(key, (tonumber(args.value) or 0) + 0.0)
         else
-            SetResourceKvpString(key, tostring(args.value))
+            -- SET_RESOURCE_KVP is the string setter; there is no SetResourceKvpString,
+            -- and the misspelling only surfaced when this branch actually ran.
+            SetResourceKvp(key, tostring(args.value))
         end
 
         return { key = key, set = true, type = kind, note = 'writes land in sd-mcp\'s own namespace, not the target resource\'s' }

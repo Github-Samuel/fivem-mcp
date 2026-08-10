@@ -352,13 +352,22 @@ methods['server.convar'] = function(params, done)
     end
 
     if params.value == nil then
+        local value = GetConvar(name, '')
+        -- GetConvarBool only recognises "true"/"1", so the single most important
+        -- convar on the box - onesync, whose value is literally "on" - reported
+        -- bool = false while server.perf reported onesync = "on". Read the string
+        -- as well, and only fall back to the native when it is not a known word.
+        local lowered = value:lower()
+        local truthy = lowered == 'true' or lowered == 'on' or lowered == 'yes' or lowered == '1'
+        local falsy = lowered == 'false' or lowered == 'off' or lowered == 'no' or lowered == '0'
+
         return done({
             ok = true,
             result = {
                 name = name,
-                value = GetConvar(name, ''),
+                value = value,
                 int = GetConvarInt(name, 0),
-                bool = GetConvarBool(name, false),
+                bool = (truthy or (not falsy and GetConvarBool(name, false))) and true or false,
             },
         })
     end

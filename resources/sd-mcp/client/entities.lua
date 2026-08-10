@@ -268,10 +268,14 @@ Methods.vehicle = function(args)
         end
 
         if args.colours then
+            -- Fall back to the colour already on the car, not 0. Defaulting to 0
+            -- meant "set the primary" silently repainted the secondary black.
+            local currentPrimary, currentSecondary = GetVehicleColours(vehicle)
+
             SetVehicleColours(
                 vehicle,
-                math.floor(tonumber(args.colours.primary) or 0),
-                math.floor(tonumber(args.colours.secondary) or 0)
+                math.floor(tonumber(args.colours.primary) or currentPrimary),
+                math.floor(tonumber(args.colours.secondary) or currentSecondary)
             )
         end
 
@@ -280,13 +284,20 @@ Methods.vehicle = function(args)
         if args.windowTint then SetVehicleWindowTint(vehicle, math.floor(tonumber(args.windowTint))) end
 
         if args.neon then
-            for index = 0, 3 do SetVehicleNeonLightEnabled(vehicle, index, true) end
-            SetVehicleNeonLightsColour(
-                vehicle,
-                math.floor(tonumber(args.neon.r) or 255),
-                math.floor(tonumber(args.neon.g) or 0),
-                math.floor(tonumber(args.neon.b) or 255)
-            )
+            -- enabled defaults to true so `neon = { r, g, b }` still just works,
+            -- but passing enabled = false is now the way to turn neon back off.
+            local on = args.neon.enabled ~= false
+
+            for index = 0, 3 do SetVehicleNeonLightEnabled(vehicle, index, on) end
+
+            if on then
+                SetVehicleNeonLightsColour(
+                    vehicle,
+                    math.floor(tonumber(args.neon.r) or 255),
+                    math.floor(tonumber(args.neon.g) or 0),
+                    math.floor(tonumber(args.neon.b) or 255)
+                )
+            end
         end
 
         return { applied = applied, mods = vehicleInfo(vehicle).mods }
@@ -651,15 +662,27 @@ Methods.weapon = function(args)
         return { hash = hash & 0xFFFFFFFF, ammo = GetAmmoInPedWeapon(playerPed, hash) }
     end
 
+    -- Deleting a weapon the ped is still holding inside a running task crashes the
+    -- game (GTA5.exe+16A275F): player_attack equips a weapon and leaves a combat
+    -- task running against it, and the next `weapon remove` frees it underneath.
+    -- Stow to unarmed and drop the tasks first, so nothing holds the reference.
+    local function disarmSafely()
+        ClearPedTasks(playerPed)
+        SetCurrentPedWeapon(playerPed, joaat('WEAPON_UNARMED'), true)
+        Wait(0)
+    end
+
     if action == 'remove' then
         if type(args.weapon) ~= 'string' then return nil, 'weapon is required' end
 
+        disarmSafely()
         RemoveWeaponFromPed(playerPed, joaat(args.weapon))
 
         return { removed = args.weapon }
     end
 
     if action == 'remove_all' then
+        disarmSafely()
         RemoveAllPedWeapons(playerPed, true)
 
         return { removed = 'all' }

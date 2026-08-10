@@ -151,8 +151,18 @@ export function registerNui(server) {
     async ({ resource, selector, index = 0, text: needle, settleMs = 400 }) => {
       const expression = `(() => {
         let nodes = [...document.querySelectorAll(${JSON.stringify(selector)})];
+        const beforeText = nodes.length;
         ${needle ? `nodes = nodes.filter((el) => ((el.innerText || el.textContent || '').toLowerCase().includes(${JSON.stringify(needle.toLowerCase())})));` : ''}
-        if (!nodes.length) return JSON.stringify({ ok: false, reason: 'no element matched' });
+        // "no element matched" reads as a bad selector, so a text filter that ate
+        // every match sends you rewriting a selector that was fine. Say which it
+        // was - icon buttons carry their name in aria-label, not innerText.
+        if (!nodes.length) return JSON.stringify({
+          ok: false,
+          matchedSelector: beforeText,
+          reason: beforeText
+            ? beforeText + ' matched the selector, but none contained the text - try aria-label or drop text and use index'
+            : 'no element matched',
+        });
         const el = nodes[${index}];
         if (!el) return JSON.stringify({ ok: false, reason: 'index out of range', matched: nodes.length });
 

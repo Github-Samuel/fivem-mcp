@@ -20,7 +20,11 @@ export function registerDesktop(server) {
       inputSchema: {
         scale: z.number().min(0.1).max(1).optional().describe('Fraction of native resolution. Default 0.6 - readable and a quarter the tokens.'),
         quality: z.number().int().min(20).max(95).optional().describe('JPEG quality. Default 70.'),
-        left: z.number().int().optional().describe('Crop to a screen-absolute region instead of the whole window.'),
+        left: z
+          .number()
+          .int()
+          .optional()
+          .describe('Crop to a region instead of the whole window. Window-relative, same as send_input, so 0,0 is the top-left of the game window. Clamped to the window.'),
         top: z.number().int().optional(),
         width: z.number().int().optional(),
         height: z.number().int().optional(),
