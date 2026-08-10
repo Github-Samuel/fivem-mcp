@@ -1,5 +1,7 @@
 # fivem-mcp
 
+THIS IS VIBE CODED TEEHEE
+
 An MCP server that lets Claude Code drive your live FiveM server **and** your running
 game client: run Lua on both sides, move the ped, spawn and pose things, control
 vehicles, query the database, search every resource's exports and events, restart
