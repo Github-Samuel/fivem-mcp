@@ -7,7 +7,11 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "tools": "node scripts/probe.mjs"
+    "tools": "node scripts/probe.mjs",
+    "smoke": "node scripts/smoke.js",
+    "schemas": "node scripts/dump-schemas.mjs",
+    "suite": "node scripts/run-suite.mjs",
+    "regression": "node scripts/run-suite.mjs scripts/regression.json"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.18.0",

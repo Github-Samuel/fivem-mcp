@@ -1,0 +1,45 @@
+[
+  { "tool": "health", "note": "bridge up", "expect": "up" },
+
+  { "tool": "kvp", "args": { "action": "set", "key": "reg_str", "value": "42", "type": "string" }, "note": "1 SetResourceKvp is the string setter" },
+  { "tool": "kvp", "args": { "action": "get", "key": "reg_str" }, "note": "1 getters probed through try()", "expect": "\"string\": \"42\"" },
+  { "tool": "kvp", "args": { "action": "set", "key": "reg_int", "value": "7", "type": "int" } },
+  { "tool": "kvp", "args": { "action": "get", "key": "reg_int" }, "expect": "\"int\": 7" },
+  { "tool": "kvp", "args": { "action": "delete", "key": "reg_str" } },
+  { "tool": "kvp", "args": { "action": "delete", "key": "reg_int" } },
+
+  { "tool": "marker", "args": { "action": "add", "x": -484.0, "y": -1737.0, "label": "reg", "id": "reg1", "blip": true }, "note": "2 caller-supplied id is honoured", "expect": "reg1" },
+  { "tool": "marker", "args": { "action": "add", "points": [{ "x": -486.0, "y": -1739.0 }, { "x": -488.0, "y": -1741.0 }], "id": "regmulti" }, "note": "2 collision suffix", "expect": "regmulti_2" },
+  { "tool": "marker", "args": { "action": "clear", "id": "reg1" }, "note": "2 clear by name", "expect": "\"cleared\": 1" },
+  { "tool": "marker", "args": { "action": "clear" } },
+
+  { "tool": "batch", "args": { "calls": [{ "method": "server.perf" }, { "method": "server.nope" }] }, "note": "3 partial failure keeps detail", "expectFail": true, "expect": "unknown method" },
+
+  { "tool": "spawn_vehicle", "args": { "model": "sultan", "warp": false }, "capture": { "veh": "\"netId\":\\s*(\\d+)" }, "sleep": 1500 },
+  { "tool": "vehicle", "args": { "action": "mods", "netId": "{{veh}}", "colours": { "primary": 12 } }, "note": "4 primary alone is allowed" },
+  { "tool": "vehicle", "args": { "action": "info", "netId": "{{veh}}" }, "note": "4 secondary NOT blacked out", "expect": "\"secondary\": 1" },
+  { "tool": "vehicle", "args": { "action": "mods", "netId": "{{veh}}", "neon": { "enabled": false } }, "note": "4 neon can be switched off" },
+  { "tool": "delete_vehicle", "args": { "netId": "{{veh}}" } },
+
+  { "tool": "camera", "args": { "action": "set", "x": -516.0, "y": -1697.0, "z": 26.0, "rx": -15, "rz": 130, "settleMs": 300 }, "note": "5 integer rotations no longer yield NaN", "expect": "\"active\": true" },
+  { "tool": "camera", "args": { "action": "clear" } },
+
+  { "tool": "window_capture", "args": { "left": 0, "top": 0, "width": 600, "height": 400, "scale": 0.4 }, "note": "6 crop is window-relative" },
+  { "tool": "window_capture", "args": { "left": 99999, "top": 99999, "width": 5000, "height": 5000, "scale": 0.4 }, "note": "6 out-of-range clamps instead of throwing" },
+
+  { "tool": "convar", "args": { "name": "onesync" }, "note": "7 on/off convars read as boolean", "expect": "\"bool\": true" },
+
+  { "tool": "nui_click", "args": { "resource": "ox_inventory", "selector": "div", "text": "no_such_text_zzz" }, "note": "8 text miss is distinguished from selector miss", "expectFail": true, "expect": "matched the selector" },
+
+  { "tool": "entity_state", "note": "9 non-enumerable bag is explained", "expect": "cannot be enumerated" },
+
+  { "tool": "spawn_ped", "args": { "model": "a_m_y_business_01", "hostile": false, "distance": 6, "health": 110, "accuracy": 0 }, "capture": { "npc": "\"netId\":\\s*(\\d+)" } },
+  { "tool": "player_attack", "args": { "netId": "{{npc}}", "weapon": "weapon_pistol", "timeoutMs": 8000 }, "note": "10 combat task holds the weapon", "sleep": 4000 },
+  { "tool": "weapon", "args": { "action": "remove", "weapon": "weapon_pistol" }, "note": "10 THIS USED TO CRASH THE CLIENT" },
+  { "tool": "state", "note": "10 still connected means the guard held", "expect": "serverId" },
+  { "tool": "weapon", "args": { "action": "remove_all" } },
+  { "tool": "delete_entity", "args": { "netId": "{{npc}}" } },
+  { "tool": "heal" },
+
+  { "tool": "scenario", "args": { "action": "run", "name": "smoke" }, "note": "end-to-end", "expect": "PASS" }
+]
