@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "fivem": {
+      "command": "node",
+      "args": ["C:\path\to\fivem-mcp\mcp-server\src\index.js"],
+      "env": {
+        "FIVEM_MCP_URL": "http://127.0.0.1:30120/sd-mcp",
+        "FIVEM_MCP_TOKEN": "sd-mcp-dev",
+        "FIVEM_RESOURCES_DIR": "C:\txData\YourServer.base\resources",
+        "FIVEM_SERVER_LOG_DIR": "C:\txData\default\logs"
+      }
+    }
+  }
+}

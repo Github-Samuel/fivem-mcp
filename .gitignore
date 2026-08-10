@@ -1,0 +1,8 @@
+node_modules/
+
+# Generated at runtime, and screenshots of a live game are nobody else's business.
+baselines/
+*.log
+
+.DS_Store
+Thumbs.db

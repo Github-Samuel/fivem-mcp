@@ -1,0 +1,19 @@
+{
+  "name": "fivem-mcp",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server for driving a live FiveM server and game client from Claude Code.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "tools": "node scripts/probe.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.18.0",
+    "zod": "^3.25.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

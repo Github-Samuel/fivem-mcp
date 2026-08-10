@@ -1,0 +1,105 @@
+{
+  "name": "smoke",
+  "description": "Bridge health, registries and a live vehicle round trip.",
+  "steps": [
+    {
+      "label": "server is up",
+      "method": "server.perf",
+      "expect": [
+        {
+          "path": "result.players",
+          "op": "gte",
+          "value": 1
+        },
+        {
+          "path": "result.onesync",
+          "op": "eq",
+          "value": "on"
+        }
+      ]
+    },
+    {
+      "label": "item registry is loaded",
+      "method": "server.items",
+      "params": {
+        "query": "water",
+        "limit": 1
+      },
+      "expect": [
+        {
+          "path": "result.items.0.name",
+          "op": "eq",
+          "value": "water"
+        }
+      ]
+    },
+    {
+      "label": "police job exists with grades",
+      "method": "server.shared",
+      "params": {
+        "kind": "jobs",
+        "query": "police"
+      },
+      "expect": [
+        {
+          "path": "result.entries.0.label",
+          "op": "eq",
+          "value": "LSPD"
+        },
+        {
+          "path": "result.entries.0.grades.4.name",
+          "op": "contains",
+          "value": "Chief"
+        }
+      ]
+    },
+    {
+      "label": "spawn a vehicle",
+      "method": "client.spawn_vehicle",
+      "params": {
+        "model": "sultan"
+      },
+      "expect": [
+        {
+          "path": "result.netId",
+          "op": "exists"
+        }
+      ]
+    },
+    {
+      "label": "it reports as damaged after we damage it",
+      "method": "client.vehicle",
+      "params": {
+        "action": "damage",
+        "body": 300
+      },
+      "waitMs": 300,
+      "expect": [
+        {
+          "path": "result.health.body",
+          "op": "lt",
+          "value": 400
+        }
+      ]
+    },
+    {
+      "label": "clean up",
+      "method": "client.delete_vehicle",
+      "params": {},
+      "expect": [
+        {
+          "path": "result.deleted",
+          "op": "truthy"
+        }
+      ]
+    },
+    {
+      "label": "a bad item is refused",
+      "method": "server.give_item",
+      "params": {
+        "name": "definitely_not_an_item"
+      },
+      "expectFailure": true
+    }
+  ]
+}

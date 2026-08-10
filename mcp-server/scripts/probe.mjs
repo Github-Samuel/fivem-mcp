@@ -1,0 +1,37 @@
+// Boot the MCP server over stdio, list tools, and optionally call one.
+// Usage: node tools.mjs [toolName] ['<json args>']
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+const ROOT = 'C:\\txData\\Qbox_6CE7D0.base\\mcp\\fivem-mcp';
+
+const transport = new StdioClientTransport({
+  command: 'node',
+  args: [`${ROOT}\\src\\index.js`],
+  stderr: 'inherit',
+});
+
+const client = new Client({ name: 'probe', version: '1.0.0' }, { capabilities: {} });
+
+await client.connect(transport);
+
+const { tools } = await client.listTools();
+
+const [, , toolName, raw] = process.argv;
+
+if (!toolName) {
+  console.log(`${tools.length} tools registered:\n`);
+  console.log(tools.map((tool) => `  ${tool.name}`).join('\n'));
+} else {
+  const result = await client.callTool({ name: toolName, arguments: raw ? JSON.parse(raw) : {} });
+
+  for (const part of result.content) {
+    if (part.type === 'text') console.log(part.text.slice(0, 5000));
+    else console.log(`[${part.type}] ${part.mimeType ?? ''} ${part.data ? `${part.data.length} b64 chars` : ''}`);
+  }
+
+  if (result.isError) console.log('\n(isError)');
+}
+
+await client.close();
+process.exit(0);
