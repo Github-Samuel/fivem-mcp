@@ -58,9 +58,38 @@ This matters more than it sounds, because it decides whether a call can succeed 
 | **nui** | the game's CEF debugger on port 13172 | `nui_query`, `nui_click`, `nui_errors`, `nui_network` |
 | **desktop** | the game window, windowed or borderless | `window_capture`, `send_input` |
 
-There is no headless FiveM client, so the client-side half needs you actually
-connected. `lua_check` needs the server but not the client, which makes it the
-cheapest thing to run after an edit.
+The client-side half needs a game client connected. On `main` that means **you** —
+there is no headless FiveM client, because the thing those tools need is not a
+network peer but a process that hosts client-side Lua and owns entities.
+`lua_check` needs the server but not the client, which makes it the cheapest thing
+to run after an edit.
+
+If you want the client-side half to work **unattended**, see the
+[`bot-client`](../../tree/bot-client) branch below.
+
+## Two ways to use this
+
+Most people want the first one.
+
+| | `main` | [`bot-client`](../../tree/bot-client) branch |
+| --- | --- | --- |
+| **Claude drives** | your server, and your client while you play | your server, and **its own** game client |
+| **Needs a second game client** | no | yes — a FiveM `-cl2` instance |
+| **Client-side tools with nobody playing** | no | yes |
+| **Extra cost** | none | ~9 GB cache, a GPU-rendered window, GTA V running |
+
+`main` is the plain integration: point Claude Code at your dev server and go. The
+server-side surface — `sql`, `lint`, `lua_check`, `code_index`, `statebag`,
+`server_entity`, resource lifecycle — never needed a client at all, and the
+client-side tools work fine against your own client while you are in-game.
+
+The `bot-client` branch adds a dedicated client for automation to drive, so
+`teleport`, `spawn_vehicle`, `raycast`, `camera`, the `nui_*` tools and screenshots
+work with nobody at the keyboard. It adds `target: "bot"` / `"me"` selectors and a
+one-call `server.bot_ready`. It costs a second GTA V process and inherits FiveM's
+own quirks — a shared CEF debugger port with exactly one owner, and Rockstar's
+session auth. Both are documented, with the failure signatures, in
+[BOT-CLIENT.md](../../blob/bot-client/BOT-CLIENT.md).
 
 ## Setup
 
