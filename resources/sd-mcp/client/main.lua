@@ -936,6 +936,137 @@ Methods.watch_state = function(args)
 end
 
 -------------------------------------------------------------------------------
+-- Spawn completion
+-------------------------------------------------------------------------------
+
+--- Clear the state that logging in without the character-select UI leaves behind.
+---
+--- Creating or loading a character through qbx_core's `Login` export skips the
+--- UI, so nothing ever tells that UI to close: its ox_lib menu stays drawn and
+--- holding NUI focus, and its preview camera stays rendering - which means every
+--- screenshot shows a rooftop somewhere instead of wherever the ped actually is.
+local function clearSelectionUi()
+    -- pcall: ox_lib may not be started, and neither export is worth failing over.
+    local menu = pcall(function() exports.ox_lib:hideMenu(false) end)
+    local context = pcall(function() exports.ox_lib:hideContext(false) end)
+
+    SetNuiFocus(false, false)
+    SetNuiFocusKeepInput(false)
+    DestroyAllCams(true)
+    RenderScriptCams(false, false, 0, true, true)
+
+    local ped = PlayerPedId()
+
+    FreezeEntityPosition(ped, false)
+    SetEntityVisible(ped, true, false)
+    SetEntityCollision(ped, true, true)
+    DisplayRadar(true)
+
+    return menu, context
+end
+
+--- Get the bot from "logged in" to "standing in a streamed world".
+---
+--- This deliberately does *not* drive qbx_spawn's location picker, because that
+--- picker never appears: `qb-spawn:client:setupSpawns` is fired by the
+--- character-select UI, and loading a character through qbx_core's `Login`
+--- export skips that UI entirely. So there is nothing waiting for input, and -
+--- worse - nothing ever fades the screen back in after multichar faded it out.
+---
+--- Instead this replicates the picker's own confirm branch
+--- (qbx_spawn/client/main.lua:218-232) directly, which for a bot is strictly
+--- better: no scaleform, no synthetic input, no timing race.
+---@param args { x?: number, y?: number, z?: number, heading?: number, announceLoad?: boolean }
+Methods.finish_spawn = function(args)
+    local ped = PlayerPedId()
+
+    if args.x and args.y and args.z then
+        local x, y, z = args.x + 0.0, args.y + 0.0, args.z + 0.0
+
+        -- Ask for collision before the move, or the ped lands in an unstreamed
+        -- cell and falls through the map while the world loads under it.
+        RequestCollisionAtCoord(x, y, z)
+        SetEntityCoords(ped, x, y, z, false, false, false, false)
+        SetEntityHeading(ped, (args.heading or 0.0) + 0.0)
+    end
+
+    -- Every other resource keys its own setup off these - HUD, inventory, phone,
+    -- target. Skipping them leaves the bot logged in but half-initialised, which
+    -- looks like "the character loaded and nothing works".
+    --
+    -- Guarded because they must fire exactly once per session: the server only
+    -- sets this when it actually performed the login.
+    if args.announceLoad then
+        TriggerServerEvent('QBCore:Server:OnPlayerLoaded')
+        TriggerEvent('QBCore:Client:OnPlayerLoaded')
+    end
+
+    FreezeEntityPosition(ped, false)
+    SetEntityVisible(ped, true, false)
+    SetEntityCollision(ped, true, true)
+    DisplayRadar(true)
+
+    local menu, context = clearSelectionUi()
+
+    -- Recover the fade multichar left behind. Harmless when already faded in.
+    DoScreenFadeIn(500)
+
+    -- Wait for collision under the ped. Until the world streams in, coordinates
+    -- read back at a guessed height and every ground probe lies.
+    local settled = false
+    local deadline = GetGameTimer() + 10000
+
+    while GetGameTimer() < deadline do
+        if HasCollisionLoadedAroundEntity(ped) and IsScreenFadedIn() then
+            settled = true
+            break
+        end
+        Wait(100)
+    end
+
+    local coords = GetEntityCoords(ped)
+    local found, groundZ = GetGroundZFor_3dCoord(coords.x, coords.y, coords.z + 1.0, false)
+
+    return {
+        announcedLoad = args.announceLoad and true or false,
+        movedTo = (args.x and args.y and args.z) and true or false,
+        frozen = IsEntityPositionFrozen(ped),
+        nuiFocused = IsNuiFocused(),
+        fadedIn = IsScreenFadedIn(),
+        collisionLoaded = settled,
+        hidMenu = menu,
+        hidContext = context,
+        interior = GetInteriorFromEntity(ped),
+        groundMeasured = found and true or false,
+        groundZ = found and groundZ or nil,
+        coords = { x = coords.x, y = coords.y, z = coords.z },
+    }
+end
+
+-------------------------------------------------------------------------------
+-- Instance identity
+-------------------------------------------------------------------------------
+
+--- Report whether this client is the automation instance.
+---
+--- The bot is a FiveM `-cl2` second instance launched with `+set sd_mcp_bot 1`.
+--- It shares the human client's Rockstar account, so every identifier the server
+--- can see is identical between the two - this convar is the only thing that is
+--- not, and only the client can read it.
+local function announce()
+    TriggerServerEvent('sd-mcp:announce', GetConvar('sd_mcp_bot', '0') == '1')
+end
+
+CreateThread(function()
+    -- A server id of -1 means the connection is not far enough along for the
+    -- announce to be attributable to a source yet.
+    while GetPlayerServerId(PlayerId()) < 1 do Wait(200) end
+    announce()
+end)
+
+RegisterNetEvent('sd-mcp:whoAreYou', announce)
+
+-------------------------------------------------------------------------------
 -- Dispatch
 -------------------------------------------------------------------------------
 

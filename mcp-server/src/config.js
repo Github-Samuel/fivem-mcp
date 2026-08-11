@@ -41,6 +41,20 @@ export const config = {
     process.env.FIVEM_CLIENT_LOG_DIR ??
     path.join(os.homedir(), 'AppData', 'Local', 'FiveM', 'FiveM.app', 'logs'),
 
+  /**
+   * Which game client the client-side reads should mean: `bot`, `human`, or
+   * `newest`.
+   *
+   * Both instances run out of one installation and write into the same `logs`
+   * directory - FiveM partitions caches per instance (`server-cache-priv-cl2`)
+   * but not logs, and there is no `logs-cl2`. So "the newest log file" flips
+   * between the two clients while both are running, which is worse than an
+   * error: it silently attributes the human's F8 output to the bot.
+   *
+   * `bot` is the default because that is the client automation drives.
+   */
+  clientInstance: process.env.FIVEM_CLIENT_INSTANCE ?? 'bot',
+
   /** Resources root, used to resolve resource names to paths. */
   resourcesDir: process.env.FIVEM_RESOURCES_DIR ?? path.join(DEFAULT_BASE, 'resources'),
 

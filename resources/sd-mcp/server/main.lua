@@ -23,32 +23,76 @@ local pending = {}
 local jobSeq = 0
 
 -------------------------------------------------------------------------------
+-- Instance identity
+-------------------------------------------------------------------------------
+
+--- Which connected sources are automation clients. `[source] = true`.
+---
+--- This cannot be derived from identifiers. The bot runs as a FiveM `-cl2`
+--- second instance on the same Rockstar account, so its `license:` and
+--- `license2:` are byte-identical to the human client's - the only difference
+--- that reaches the server is the `sd_mcp_bot` convar the bot is launched with,
+--- which each client reports for itself.
+local isBot = {}
+
+RegisterNetEvent('sd-mcp:announce', function(bot)
+    local src = source
+    isBot[src] = bot and true or nil
+end)
+
+--- First connected source matching a predicate, in ascending id order.
+---@param want fun(source: number): boolean
+---@return number?
+local function findPlayer(want)
+    local players = GetPlayers()
+    local best
+
+    for i = 1, #players do
+        local src = tonumber(players[i])
+        if src and want(src) and (not best or src < best) then best = src end
+    end
+
+    return best
+end
+
+-------------------------------------------------------------------------------
 -- Player targeting
 -------------------------------------------------------------------------------
 
 --- Turn a caller-supplied target into a connected player id.
 ---
---- Defaulting to the only connected player is deliberate: on a dev box there is
---- normally exactly one, and making the caller look up their own server id
---- before every call is friction with no upside.
+--- `auto` prefers the bot. Every client op is a side effect on somebody's game -
+--- teleports, spawned vehicles, forced animations - and doing that to the human
+--- at the keyboard because they happened to hold the lower id is the wrong
+--- default. The bot exists to absorb exactly that.
 ---@param target any
 ---@return number? source, string? err
 function SDMCP.resolveTarget(target)
     local players = GetPlayers()
 
+    if target == 'bot' then
+        local bot = findPlayer(function(src) return isBot[src] end)
+        return bot, not bot and
+            'no bot client connected - launch the cl2 instance with +set sd_mcp_bot 1' or nil
+    end
+
+    if target == 'me' or target == 'human' then
+        local human = findPlayer(function(src) return not isBot[src] end)
+        return human, not human and 'no human client connected' or nil
+    end
+
     if target == nil or target == 'auto' or target == '' then
         if #players == 0 then
-            return nil, 'no players connected - join the server first'
+            return nil, 'no players connected - start the bot client or join the server'
         end
 
-        -- With several players this picks the lowest id rather than guessing at
-        -- intent; callers who care pass an explicit source.
-        return tonumber(players[1])
+        -- Bot first; otherwise the lowest id rather than guessing at intent.
+        return findPlayer(function(src) return isBot[src] end) or tonumber(players[1])
     end
 
     local source = tonumber(target)
     if not source then
-        return nil, ('target must be a numeric player id, got: %s'):format(tostring(target))
+        return nil, ('target must be a numeric player id, "bot", "me" or "auto", got: %s'):format(tostring(target))
     end
 
     if not GetPlayerName(source) then
@@ -56,6 +100,26 @@ function SDMCP.resolveTarget(target)
     end
 
     return source
+end
+
+--- Who is who, for reporting. Used by `health` and the `players` verb.
+---@return table
+function SDMCP.instances()
+    local players = GetPlayers()
+    local out = {}
+
+    for i = 1, #players do
+        local src = tonumber(players[i])
+        if src then
+            out[#out + 1] = {
+                source = src,
+                name = GetPlayerName(src),
+                bot = isBot[src] and true or false,
+            }
+        end
+    end
+
+    return out
 end
 
 -------------------------------------------------------------------------------
@@ -114,6 +178,8 @@ end)
 
 AddEventHandler('playerDropped', function()
     local dropped = source
+
+    isBot[dropped] = nil
 
     for jobId, job in pairs(pending) do
         if job.source == dropped then
@@ -221,4 +287,10 @@ AddEventHandler('onResourceStart', function(resource)
         RESOURCE,
         TOKEN == 'sd-mcp-dev' and '^3default (set sd_mcp_token to change)^7' or '^2custom^7'
     ))
+
+    -- `isBot` lives in this Lua state and does not survive a restart, so anyone
+    -- already connected has to say who they are again. Without this, restarting
+    -- sd-mcp silently demotes the bot to "unknown" and `auto` starts driving the
+    -- human client instead.
+    TriggerClientEvent('sd-mcp:whoAreYou', -1)
 end)
