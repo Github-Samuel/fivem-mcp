@@ -35,7 +35,47 @@ const WARNING_PATTERNS = [/\[\s*warning\s*\]/i];
  */
 const CONTINUATION = /(^\s*>|\]\s*>\s)/;
 
-async function newestLogFile(dir, prefix) {
+/**
+ * Which instance wrote a client log, cached by path.
+ *
+ * The marker is the launcher echoing its own command line near the top of every
+ * log - `hello from "...\FiveM.exe" -cl2 +connect ...` - plus every subprocess
+ * tag being prefixed, `[cl2_ROSLaunche]`. Both were confirmed against a real
+ * cl2 log rather than assumed. A log's identity never changes, so one read of
+ * its head is enough for the life of the process.
+ *
+ * @type {Map<string, 'bot'|'human'>}
+ */
+const instanceOf = new Map();
+
+const CL2_MARKERS = [/hello from\s+"[^"]*"[^\n]*\s-cl2(\s|$)/i, /\[\s*cl2_/];
+
+/** Classify a client log by reading its head. */
+async function classifyLog(file) {
+  const cached = instanceOf.get(file);
+  if (cached) return cached;
+
+  // The command line lands in the first few hundred lines; 96 KB is comfortably
+  // past it without paging in a 200 KB+ log for a yes/no answer.
+  const head = await readRange(file, 0, Math.min(96 * 1024, (await fs.stat(file)).size));
+  const instance = CL2_MARKERS.some((pattern) => pattern.test(head)) ? 'bot' : 'human';
+
+  instanceOf.set(file, instance);
+
+  return instance;
+}
+
+/**
+ * Newest matching log file.
+ *
+ * @param {string} dir
+ * @param {string} prefix
+ * @param {'bot'|'human'|'newest'} [instance] client channel only; which game
+ *   client's log to return. Falls back to the newest of any instance, reporting
+ *   that it did, because a wrong-but-silent attribution is the failure worth
+ *   avoiding here.
+ */
+async function newestLogFile(dir, prefix, instance = 'newest') {
   let entries;
 
   try {
@@ -61,7 +101,21 @@ async function newestLogFile(dir, prefix) {
 
   stats.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
-  return stats[0];
+  if (instance === 'newest') return stats[0];
+
+  // Only the few most recent are worth classifying - older ones are finished
+  // sessions and reading their heads is pure cost.
+  for (const candidate of stats.slice(0, 6)) {
+    if ((await classifyLog(candidate.file)) === instance) {
+      return { ...candidate, instance };
+    }
+  }
+
+  return {
+    ...stats[0],
+    instance: await classifyLog(stats[0].file),
+    fellBack: instance,
+  };
 }
 
 /** Read a byte range as UTF-8. */
@@ -116,8 +170,16 @@ export async function readLog(channel, options = {}) {
   const spec = CHANNELS[channel];
   if (!spec) throw new Error(`Unknown log channel: ${channel}`);
 
-  const newest = await newestLogFile(spec.dir(), spec.prefix());
-  const cursor = cursors.get(channel);
+  // Only the client channel has two writers to disambiguate.
+  const instance = channel === 'client' ? (options.instance ?? config.clientInstance) : 'newest';
+
+  const newest = await newestLogFile(spec.dir(), spec.prefix(), instance);
+
+  // Cursors are per instance: the bot's log and the human's log advance
+  // independently, and sharing one offset across them would read a byte range
+  // out of the wrong file.
+  const cursorKey = `${channel}:${instance}`;
+  const cursor = cursors.get(cursorKey);
 
   let start = 0;
   let note = null;
@@ -141,9 +203,13 @@ export async function readLog(channel, options = {}) {
     start = cursor.offset;
   }
 
+  if (newest.fellBack) {
+    note = `No ${newest.fellBack} client log found - showing ${path.basename(newest.file)} (${newest.instance}) instead.`;
+  }
+
   const raw = await readRange(newest.file, start, newest.size);
 
-  cursors.set(channel, { file: newest.file, offset: newest.size });
+  cursors.set(cursorKey, { file: newest.file, offset: newest.size });
 
   let content = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
 
@@ -166,6 +232,7 @@ export async function readLog(channel, options = {}) {
   return {
     channel,
     label: spec.label,
+    instance: newest.instance,
     file: path.basename(newest.file),
     lineCount: content.length,
     bytesScanned: newest.size - start,
@@ -176,12 +243,14 @@ export async function readLog(channel, options = {}) {
 }
 
 /** Move a channel's cursor to the end without returning anything. */
-export async function markLogRead(channel) {
+export async function markLogRead(channel, options = {}) {
   const spec = CHANNELS[channel];
   if (!spec) throw new Error(`Unknown log channel: ${channel}`);
 
-  const newest = await newestLogFile(spec.dir(), spec.prefix());
-  cursors.set(channel, { file: newest.file, offset: newest.size });
+  const instance = channel === 'client' ? (options.instance ?? config.clientInstance) : 'newest';
+  const newest = await newestLogFile(spec.dir(), spec.prefix(), instance);
 
-  return { channel, file: path.basename(newest.file), offset: newest.size };
+  cursors.set(`${channel}:${instance}`, { file: newest.file, offset: newest.size });
+
+  return { channel, instance: newest.instance, file: path.basename(newest.file), offset: newest.size };
 }

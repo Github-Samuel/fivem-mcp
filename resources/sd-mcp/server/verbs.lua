@@ -289,12 +289,21 @@ end
 methods['server.players'] = function(_, done)
     local out = {}
 
+    -- Which source is the automation client, so a caller can tell the two
+    -- instances apart. Names and identifiers cannot: both clients run on the
+    -- same Rockstar account.
+    local bots = {}
+    for _, entry in ipairs(SDMCP.instances()) do
+        if entry.bot then bots[entry.source] = true end
+    end
+
     for _, id in ipairs(GetPlayers()) do
         local src = tonumber(id)
         local entry = {
             source = src,
             name = GetPlayerName(src),
             ping = GetPlayerPing(src),
+            bot = bots[src] and true or false,
         }
 
         if running(CORE) then
@@ -528,4 +537,169 @@ methods['server.screenshot'] = function(params, done)
         end,
         'base64'
     )
+end
+
+-------------------------------------------------------------------------------
+-- Bot readiness
+-------------------------------------------------------------------------------
+
+--- The dedicated automation character.
+---
+--- It gets its own character rather than borrowing a human one because both
+--- clients run on the same Rockstar account: qbx_core keys characters off
+--- `license2`, so the bot can see - and load - the same rows a human plays. Two
+--- clients holding one citizenid means two PlayerData tables and two sets of
+--- statebags racing over a single database row.
+local BOT_FIRSTNAME = GetConvar('sd_mcp_bot_firstname', 'Claude')
+local BOT_LASTNAME = GetConvar('sd_mcp_bot_lastname', 'Bot')
+local BOT_CID = GetConvarInt('sd_mcp_bot_cid', 4)
+
+local FIND_BOT_CHARACTER = [[
+    SELECT citizenid FROM players
+    WHERE license = ?
+      AND JSON_UNQUOTE(JSON_EXTRACT(charinfo, '$.firstname')) = ?
+      AND JSON_UNQUOTE(JSON_EXTRACT(charinfo, '$.lastname')) = ?
+    LIMIT 1
+]]
+
+--- Take the bot from "connected" to "standing in the world, ready to be driven".
+---
+--- Idempotent: safe to call when it is already logged in and already spawned,
+--- which makes it the right first step of any scenario.
+---
+--- The four findings this encodes, each of which cost real time to establish:
+---   * `Login` is a qbx_core export, so a character can be loaded server-side
+---     with no character-select UI in the loop at all.
+---   * The per-license slot cap lives in `config.characters` and is enforced by
+---     that UI - `Login` does not check it - so a dedicated bot slot needs no
+---     config edit and no qbx_core restart.
+---   * qbx_spawn's confirm is `IsControlJustReleased(0, 191)` on a scaleform,
+---     drivable from client Lua without window focus.
+---   * Skipping the UI leaves its ox_lib menu holding NUI focus and its preview
+---     camera rendering, so both have to be cleared afterwards.
+methods['server.bot_ready'] = function(params, done)
+    if not needs(CORE, done) then return end
+
+    local target, err = SDMCP.resolveTarget(params.target or 'bot')
+    if not target then return done({ ok = false, error = err }) end
+
+    -- Overridable per call so the create path stays reachable once the character
+    -- exists. Without this the first successful run is the only one that ever
+    -- exercises creation, and the branch rots untested.
+    local firstname = type(params.firstname) == 'string' and params.firstname or BOT_FIRSTNAME
+    local lastname = type(params.lastname) == 'string' and params.lastname or BOT_LASTNAME
+    local cid = tonumber(params.cid) or BOT_CID
+
+    local steps = {}
+
+    --- Put the ped in the world and clear the leftover UI, then report.
+    ---
+    --- `announceLoad` must be true only when this call actually performed the
+    --- login: OnPlayerLoaded is a once-per-session signal, and firing it again on
+    --- an already-loaded character makes every listener re-initialise.
+    ---@param citizenid string?
+    ---@param announceLoad boolean
+    local function finishSpawn(citizenid, announceLoad)
+        -- A fixed spawn point, not the persisted position.
+        --
+        -- Deterministic placement is worth more than resuming: a scenario that
+        -- runs twice needs the second run to start where the first did. It also
+        -- breaks a genuine failure loop - if the bot is ever logged out while
+        -- stuck somewhere useless (a character-select interior, under the map),
+        -- that position is what gets persisted, and restoring it faithfully means
+        -- every future spawn lands back in the broken place.
+        local spawn = {
+            x = tonumber(params.x) or GetConvarInt('sd_mcp_bot_spawn_x', 215),
+            y = tonumber(params.y) or GetConvarInt('sd_mcp_bot_spawn_y', -810),
+            z = tonumber(params.z) or GetConvarInt('sd_mcp_bot_spawn_z', 31),
+            heading = tonumber(params.heading) or 0.0,
+        }
+
+        SDMCP.dispatchClient(target, 'finish_spawn', {
+            announceLoad = announceLoad,
+            x = spawn.x,
+            y = spawn.y,
+            z = spawn.z,
+            heading = spawn.heading,
+        }, function(result)
+            steps[#steps + 1] = result.ok and 'spawn completed' or ('spawn step failed: ' .. tostring(result.error))
+
+            done({
+                ok = result.ok,
+                error = result.error,
+                result = {
+                    source = target,
+                    citizenid = citizenid,
+                    steps = steps,
+                    spawn = result.result,
+                },
+            })
+        end, params.timeout or 30000)
+    end
+
+    local existing = exports[CORE]:GetPlayer(target)
+
+    if existing then
+        steps[#steps + 1] = 'already logged in'
+        return finishSpawn(existing.PlayerData.citizenid, false)
+    end
+
+    local license = GetPlayerIdentifierByType(target, 'license2')
+        or GetPlayerIdentifierByType(target, 'license')
+
+    if not license then
+        return done({ ok = false, error = ('player %d has no license identifier'):format(target) })
+    end
+
+    if not needs('oxmysql', done) then return end
+
+    exports.oxmysql:single(FIND_BOT_CHARACTER, { license, firstname, lastname }, function(row, sqlErr)
+        if sqlErr then
+            return done({ ok = false, error = ('mysql: %s'):format(tostring(
+                type(sqlErr) == 'table' and (sqlErr.message or json.encode(sqlErr)) or sqlErr
+            )) })
+        end
+
+        local citizenid = row and row.citizenid
+
+        if citizenid then
+            steps[#steps + 1] = ('found bot character %s'):format(citizenid)
+
+            if not exports[CORE]:Login(target, citizenid) then
+                return done({ ok = false, error = ('Login failed for %s'):format(citizenid) })
+            end
+
+            steps[#steps + 1] = 'logged in'
+
+            return finishSpawn(citizenid, true)
+        end
+
+        steps[#steps + 1] = ('no %s %s character on this license - creating one'):format(firstname, lastname)
+
+        local created = exports[CORE]:Login(target, nil, {
+            charinfo = {
+                firstname = firstname,
+                lastname = lastname,
+                birthdate = '2000-01-01',
+                gender = 0,
+                nationality = 'American',
+                backstory = 'sd-mcp automation client',
+                cid = cid,
+            },
+        })
+
+        if not created then
+            return done({ ok = false, error = 'character creation failed' })
+        end
+
+        local player = exports[CORE]:GetPlayer(target)
+        local newId = player and player.PlayerData.citizenid
+
+        -- Note: this path deliberately does not hand out starter items. The
+        -- qbx_core callback does, but a clean inventory makes `snapshot`/`diff`
+        -- assertions mean what they say.
+        steps[#steps + 1] = ('created %s'):format(tostring(newId))
+
+        finishSpawn(newId, true)
+    end)
 end
