@@ -7,7 +7,7 @@ game client: run Lua on both sides, move the ped, spawn and pose things, control
 vehicles, query the database, search every resource's exports and events, restart
 resources, photograph the screen — including the NUI layer — and read both consoles.
 
-**86 tools.** Full reference with examples and recipes: [CAPABILITIES.md](CAPABILITIES.md).
+**91 tools, 3 prompts.** Full reference with examples and recipes: [CAPABILITIES.md](CAPABILITIES.md).
 
 Three pieces:
 
@@ -170,6 +170,43 @@ context — which is exactly what a human typing `restart sd-mcp` does. With it
 running, `restart_resource sd-mcp` works. Without it, the call refuses rather than
 crashing, and `run_command` refuses the equivalent console command too.
 
+## When the bridge is down
+
+sd-mcp is a resource, and a resource is exactly what a restart or a broken
+`server.cfg` takes away first. Two routes need nothing installed:
+
+- **`getinfo`** on the game port answers with hostname, player count and build,
+  no credentials. `server_info` and the `server:` line of `health` use it, which
+  is how "the server is down" and "the resource is not started" stop looking alike.
+- **`rcon`** on the same port runs any console command as `system.console` and
+  returns what it printed - which the bridge's `run_command` never could. With
+  `set rcon_password "<something-long>"` in `server.cfg` (read at startup, so a
+  restart applies it), `run_command` uses rcon by default, returns the output,
+  and keeps working while sd-mcp is stopped. The password is read from that
+  `server.cfg` automatically; `FIVEM_RCON_PASSWORD` overrides it. Passwords cannot
+  contain whitespace: the protocol splits on the first space.
+
+## The client's own console
+
+A Legacy client listens on `127.0.0.1:29200` (`29300` for the `-cl2` bot) and
+streams its F8 console to anyone who connects. `client_console` reads that stream
+live, with sequence numbers for paging and `wait` as an assertion primitive; `logs`
+reads the `CitizenFX_log_*` file the client flushes late. `client_command` types
+into it: `connect host:port`, `disconnect`, `quit`, `cl_drawfps 1`, anything
+`client_console commands` lists. This is the client's *console* context, not chat -
+a `RegisterCommand` from a resource lives elsewhere (`interact` action `command`).
+
+Enhanced clients removed the socket; the tools say so rather than hang.
+
+## Starting and stopping the game
+
+`launch_game` starts FiveM connected to the server - `instance: bot` as the `-cl2`
+second instance with `sd_mcp_bot` set, `human` as a normal client - and refuses if
+that instance is already running. `quit_game` types `quit` into its console and
+watches the process exit, or kills the tree with `force`. The two together are what
+make the bot client unattended end to end: launch, `client_console wait` for the
+join, `bot_ready`, test, quit.
+
 ## Security
 
 The bridge is a remote code execution endpoint by design. It is bound to the
@@ -223,6 +260,13 @@ and match it in `.mcp.json` under `FIVEM_MCP_TOKEN`.
 
 **Building** — `scene`, `place`, `stress`, `profile`
 
+**Console** — `server_info`, `client_command`, `client_console`, `launch_game`,
+`quit_game` (and `run_command` over rcon, `health` across every layer)
+
+**Prompts** — `edit_test_loop`, `test_resource`, `smoke_check`: the playbooks
+below as MCP prompts, so a client can run them by name.
+
+
 `server_lua` and `client_lua` are the escape hatches. Every other tool is a
 convenience over something they could already do, so an unsupported case is never a
 dead end.
@@ -261,6 +305,21 @@ All optional; defaults target this box.
 | `FIVEM_RESOURCES_DIR` | `C:\txData\Qbox_6CE7D0.base\resources` |
 | `FIVEM_MCP_TIMEOUT` | `20000` |
 | `FIVEM_MCP_MAX_LOG_CHARS` | `20000` |
+| `FIVEM_CLIENT_INSTANCE` | `bot` — which client the client-side tools and the console socket mean (`bot`, `human`, `newest`) |
+| `FIVEM_RCON_ADDRESS` | host and port of `FIVEM_MCP_URL` — the game port, for `getinfo` and `rcon` |
+| `FIVEM_RCON_PASSWORD` | read from `rcon_password` in the `server.cfg` next to `FIVEM_RESOURCES_DIR` |
+| `FIVEM_SERVER_CFG` | `<resources>\..\server.cfg` — where that password is looked for |
+| `FIVEM_DEVCON_HOST` / `FIVEM_DEVCON_PORT` | `127.0.0.1`; port follows the instance (`29200` human, `29300` bot) |
+| `FIVEM_CONSOLE_CAPACITY` / `FIVEM_CONSOLE_QUIET_MS` | `5000` lines kept; a client command's output is done after `400` ms of silence |
+| `FIVEM_EXECUTABLE` | `%LOCALAPPDATA%\FiveM\FiveM.exe` |
+
+Add it to Claude Code in one line (the paths above are read from the environment,
+so only the ones that differ from the defaults need passing):
+
+```sh
+claude mcp add fivem -s user -e FIVEM_RESOURCES_DIR=C:\txData\YourServer.base\resources -- node C:\path\to\fivem-mcp\mcp-server\src\index.js
+```
+
 
 ## Development
 
@@ -274,16 +333,33 @@ node scripts/probe.mjs items '{"query":"burger"}'       # call with args
 that works there works in the editor. To hit the bridge without the MCP layer at
 all, POST to `http://127.0.0.1:30120/sd-mcp/rpc` with `{token, method, params}`.
 
+```
+npm test                                                # offline: fakes for the game port, the client console, the MCP surface
+npm run regression                                      # live: needs the server and a client
+```
+
+The offline suite runs a fake FXServer game port (UDP `getinfo`/`rcon`), a fake
+client console socket (the devcon frame set), and the whole MCP server over an
+in-memory transport, so the wire formats, the tool surface and the prompts are
+checked on every push without GTA V. CI runs it on Linux and Windows.
+
 ### Layout
 
 ```
-src/index.js          registers the six tool modules; nothing else
+src/index.js          stdio entry; src/server.js builds the server (tests connect in-memory)
 src/helpers.js        call/render/fail, shared by every module
-src/rpc.js            the HTTP client and its error messages
+src/rpc.js            the HTTP client for the bridge and its error messages
+src/oob.js            the game port's out-of-band UDP protocol: getinfo, rcon
+src/devcon.js         the client console socket: frame parser, ring buffer, command
+src/launcher.js       starting and stopping FiveM (-cl2 for the bot)
+src/input.js          Win32 SendInput and window control through koffi (in-process FFI)
+src/transports.js     the shared getinfo/rcon and devcon connections
 src/logs.js           cursored log reading
 src/code-index.js     the static index of exports/events/callbacks
-src/desktop.js        PowerShell: window capture and synthetic input
-src/tools/*.js        core, data, world, entities, code, desktop
+src/desktop.js        window capture (PowerShell + PrintWindow) and the input planner
+src/prompts.js        the playbooks as MCP prompts
+src/tools/*.js        core, data, world, entities, code, desktop, nui, quality, build, console
+tests/                vitest; tests/helpers hold the fake server and fake console
 ```
 
 ## Framework assumptions

@@ -9,6 +9,8 @@ const transport = new StdioClientTransport({
   command: 'node',
   args: [`${ROOT}\\src\\index.js`],
   stderr: 'inherit',
+  // FIVEM_* overrides from the shell reach the server, as they do from .mcp.json.
+  env: process.env,
 });
 
 const client = new Client({ name: 'probe', version: '1.0.0' }, { capabilities: {} });

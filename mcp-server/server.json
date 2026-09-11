@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Github-Samuel/fivem-mcp",
+  "title": "FiveM MCP",
+  "description": "Drive a live FiveM server and game client: Lua on both sides, world and entity control, SQL, code index and lint, NUI inspection over CDP, window capture and input, rcon and getinfo, the live client console, and game launch.",
+  "repository": {
+    "url": "https://github.com/Github-Samuel/fivem-mcp",
+    "source": "github"
+  },
+  "version": "2.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "fivem-mcp",
+      "version": "2.1.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        { "name": "FIVEM_MCP_URL", "description": "sd-mcp bridge root, e.g. http://127.0.0.1:30120/sd-mcp", "isRequired": false, "isSecret": false, "format": "string" },
+        { "name": "FIVEM_MCP_TOKEN", "description": "Matches the sd_mcp_token convar on the server", "isRequired": false, "isSecret": true, "format": "string" },
+        { "name": "FIVEM_RCON_ADDRESS", "description": "Game port for getinfo/rcon. Default: host and port of FIVEM_MCP_URL", "isRequired": false, "isSecret": false, "format": "string" },
+        { "name": "FIVEM_RCON_PASSWORD", "description": "Matches rcon_password in server.cfg; enables run_command output and bridge-less operation", "isRequired": false, "isSecret": true, "format": "string" },
+        { "name": "FIVEM_RESOURCES_DIR", "description": "Resources root for code_index, lint and lua_check", "isRequired": false, "isSecret": false, "format": "string" },
+        { "name": "FIVEM_SERVER_LOG_DIR", "description": "Directory holding the server console log (txAdmin profile logs)", "isRequired": false, "isSecret": false, "format": "string" },
+        { "name": "FIVEM_CLIENT_INSTANCE", "description": "bot, human or newest - which client the client-side tools mean", "isRequired": false, "isSecret": false, "format": "string" },
+        { "name": "FIVEM_DEVCON_PORT", "description": "Pin the client console socket port (29200 normal client, 29300 -cl2)", "isRequired": false, "isSecret": false, "format": "string" }
+      ]
+    }
+  ]
+}

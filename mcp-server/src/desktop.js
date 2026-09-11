@@ -6,6 +6,8 @@ import path from 'node:path';
 
 const run = promisify(execFile);
 
+import * as native from './input.js';
+
 /**
  * Windows-side control of the game window.
  *
@@ -82,7 +84,28 @@ async function powershell(script) {
   return stdout.trim();
 }
 
-export async function findWindow() {
+/**
+ * In-process first (Win32 through koffi, a few milliseconds), PowerShell as
+ * the fallback for a box where the FFI cannot load. Both pick the same window
+ * by the same rule.
+ */
+export async function findWindow(options = {}) {
+  let window;
+
+  try {
+    window = await native.findGameWindow(options);
+  } catch {
+    return findWindowViaPowerShell();
+  }
+
+  if (!window) {
+    throw new Error('No FiveM window found. The game is not running, or it is running as a different user.');
+  }
+
+  return window;
+}
+
+async function findWindowViaPowerShell() {
   const output = await powershell(`${INTEROP}\n${FIND_WINDOW}`);
 
   if (!output || output === 'NONE') {
@@ -210,119 +233,144 @@ Write-Output $method
   };
 }
 
-/** Virtual key codes for the keys a menu actually needs. */
-const VIRTUAL_KEYS = {
-  escape: 0x1b, enter: 0x0d, tab: 0x09, space: 0x20, backspace: 0x08, delete: 0x2e,
-  up: 0x26, down: 0x28, left: 0x25, right: 0x27, home: 0x24, end: 0x23,
-  pageup: 0x21, pagedown: 0x22, insert: 0x2d,
-  shift: 0x10, ctrl: 0x11, alt: 0x12,
-  f1: 0x70, f2: 0x71, f3: 0x72, f4: 0x73, f5: 0x74, f6: 0x75,
-  f7: 0x76, f8: 0x77, f9: 0x78, f10: 0x79, f11: 0x7a, f12: 0x7b,
-};
+/**
+ * Turn a send_input request into an ordered list of steps.
+ *
+ * Pure, so the ordering and the coordinate maths are testable without a
+ * window: focus first, cursor placement, click, held keys, relative mouse,
+ * key presses, text, scroll, releases, and finally giving focus back.
+ */
+export function planInput(options = {}, window) {
+  const keys = options.keys ?? [];
+  const hold = options.hold ?? [];
+  const release = options.release ?? [];
+  const releaseList = Array.isArray(release) ? release : [];
 
-function virtualKey(name) {
-  const key = String(name).toLowerCase();
+  const anything =
+    options.click ||
+    options.moveTo ||
+    options.moveBy ||
+    keys.length ||
+    hold.length ||
+    release === 'all' ||
+    releaseList.length ||
+    options.text ||
+    options.scroll;
 
-  if (VIRTUAL_KEYS[key] !== undefined) return VIRTUAL_KEYS[key];
-  if (key.length === 1) {
-    const code = key.toUpperCase().charCodeAt(0);
+  if (!anything) throw new Error('Nothing to send: pass keys, hold, release, text, click, moveTo, moveBy or scroll.');
 
-    if ((code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a)) return code;
+  for (const name of [...keys, ...hold, ...releaseList]) {
+    if (!native.resolveKey(name)) {
+      throw new Error(`Unknown key "${name}". Use a letter, a digit, or one of: ${native.KEY_NAMES.join(', ')}`);
+    }
   }
 
-  return null;
-}
-
-/**
- * Send synthetic keyboard and mouse input to the game window.
- *
- * Scan codes rather than virtual keys, because the game reads raw input and
- * ignores anything that arrives without one. Inherently less reliable than the
- * in-game ops - it is real input into a real window, and whatever has focus
- * receives it - so it is the tool of last resort, for NUI only.
- */
-export async function sendInput(options = {}) {
-  const window = await findWindow();
   const steps = [];
 
-  if (options.focus !== false) {
-    steps.push(`[void][SdMcpNative]::ShowWindow([IntPtr]${window.handle}, 9)`);
-    steps.push(`[void][SdMcpNative]::SetForegroundWindow([IntPtr]${window.handle})`);
-    steps.push('Start-Sleep -Milliseconds 400');
+  if (options.focus !== false) steps.push({ kind: 'focus' });
 
-    // SetForegroundWindow is a request, not a command: Windows refuses it from a
-    // background process under the foreground lock, and it fails silently. If it
-    // failed, every keystroke below would land in whatever the user is actually
-    // looking at - their editor, their browser - which is far worse than not
-    // sending them. So the send is abandoned instead.
-    steps.push(
-      `if ([SdMcpNative]::GetForegroundWindow() -ne [IntPtr]${window.handle}) { Write-Error 'NOT_FOREGROUND'; exit 1 }`,
-    );
-  }
+  // Window-relative, so a point can be read straight off a window_capture.
+  const point = options.moveTo ?? options.click;
+  if (point) steps.push({ kind: 'cursor', x: Math.round(window.left + (point.x ?? 0)), y: Math.round(window.top + (point.y ?? 0)) });
+  if (options.click) steps.push({ kind: 'click', button: options.button ?? 'left' });
 
-  if (options.moveTo || options.click) {
-    // Coordinates are window-relative so a caller can read them off a capture
-    // without having to know where the window sits on the desktop.
-    const point = options.moveTo ?? options.click;
-    const x = Math.round(window.left + (point.x ?? 0));
-    const y = Math.round(window.top + (point.y ?? 0));
+  for (const key of hold) steps.push({ kind: 'hold', key });
+  if (options.moveBy) steps.push({ kind: 'moveBy', dx: options.moveBy.dx ?? 0, dy: options.moveBy.dy ?? 0 });
+  for (const key of keys) steps.push({ kind: 'press', key, holdMs: Math.max(20, Math.min(2000, options.holdMs ?? 60)) });
+  if (options.text) steps.push({ kind: 'text', text: options.text });
+  if (options.scroll) steps.push({ kind: 'scroll', clicks: options.scroll });
 
-    steps.push(`[void][SdMcpNative]::SetCursorPos(${x}, ${y})`);
-    steps.push('Start-Sleep -Milliseconds 120');
-  }
+  if (release === 'all') steps.push({ kind: 'releaseAll' });
+  for (const key of releaseList) steps.push({ kind: 'release', key });
 
-  if (options.click) {
-    const down = options.button === 'right' ? '0x0008' : '0x0002';
-    const up = options.button === 'right' ? '0x0010' : '0x0004';
+  if (options.restoreFocus) steps.push({ kind: 'restore' });
 
-    steps.push(`[SdMcpNative]::mouse_event(${down}, 0, 0, 0, [IntPtr]::Zero)`);
-    steps.push('Start-Sleep -Milliseconds 60');
-    steps.push(`[SdMcpNative]::mouse_event(${up}, 0, 0, 0, [IntPtr]::Zero)`);
-  }
+  return steps;
+}
 
-  for (const key of options.keys ?? []) {
-    const code = virtualKey(key);
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    if (code === null) throw new Error(`Unknown key: ${key}. Use a letter, a digit, or one of: ${Object.keys(VIRTUAL_KEYS).join(', ')}`);
+/**
+ * Send real keyboard and mouse input to the game window.
+ *
+ * Scan codes rather than virtual keys, because the game reads raw input and
+ * ignores anything that arrives without one; text as Unicode events, which is
+ * what a CEF field listens to. Inherently less reliable than the in-game ops -
+ * it is real input into a real window, and whatever has focus receives it -
+ * so it is the tool of last resort, for NUI and for the things no native can
+ * do (walk, drive, aim).
+ */
+export async function sendInput(options = {}) {
+  const window = await findWindow({ instance: options.instance });
+  const plan = planInput(options, window);
+  const done = [];
+  let previous = null;
 
-    steps.push(`$sc = [SdMcpNative]::MapVirtualKey(${code}, 0)`);
-    steps.push(`[SdMcpNative]::keybd_event(${code}, [byte]$sc, 0x0008, [IntPtr]::Zero)`);
-    steps.push(`Start-Sleep -Milliseconds ${Math.max(20, Math.min(2000, options.holdMs ?? 60))}`);
-    steps.push(`[SdMcpNative]::keybd_event(${code}, [byte]$sc, 0x000A, [IntPtr]::Zero)`);
-    steps.push('Start-Sleep -Milliseconds 80');
-  }
+  for (const step of plan) {
+    switch (step.kind) {
+      case 'focus': {
+        const focus = await native.focusWindow(window.handle);
+        previous = focus.previous;
 
-  if (options.text) {
-    // SendKeys for text: it goes through the normal WM_CHAR path, which is what
-    // a CEF text field listens to, and typing scan codes one at a time would
-    // fight the game's own keybinds.
-    const escaped = options.text.replaceAll("'", "''").replaceAll(/[+^%~(){}[\]]/g, (match) => `{${match}}`);
-
-    steps.push(`[System.Windows.Forms.SendKeys]::SendWait('${escaped}')`);
-  }
-
-  if (steps.length === 0) throw new Error('Nothing to send: pass keys, text, click or moveTo.');
-
-  try {
-    await powershell(`${INTEROP}\n${steps.join('\n')}\nWrite-Output 'OK'`);
-  } catch (error) {
-    if (error.message.includes('NOT_FOREGROUND')) {
-      throw new Error(
-        'Could not bring the game to the foreground, so nothing was sent - the keys would have gone to whatever window is actually in front. Click the game window once and retry.',
-      );
+        // SetForegroundWindow is a request, not a command, and Windows can
+        // refuse it. If it did, every keystroke below would land in whatever
+        // the user is actually looking at - their editor, their browser -
+        // which is far worse than sending nothing. So nothing is sent.
+        if (!focus.focused) {
+          throw new Error(
+            'Could not bring the game to the foreground, so nothing was sent - the keys would have gone to whatever window is actually in front. Click the game window once and retry.',
+          );
+        }
+        await pause(250);
+        break;
+      }
+      case 'cursor':
+        await native.setCursor(step.x, step.y);
+        await pause(120);
+        break;
+      case 'click':
+        await native.click({ button: step.button });
+        break;
+      case 'hold':
+        await native.holdKey(step.key);
+        break;
+      case 'release':
+        await native.releaseKey(step.key);
+        break;
+      case 'releaseAll':
+        await native.releaseAllKeys();
+        break;
+      case 'press':
+        await native.pressKey(step.key, { holdMs: step.holdMs });
+        await pause(80);
+        break;
+      case 'text':
+        await native.typeText(step.text);
+        break;
+      case 'scroll':
+        await native.scroll(step.clicks);
+        break;
+      case 'moveBy':
+        await native.moveMouse({ dx: step.dx, dy: step.dy });
+        break;
+      case 'restore':
+        await native.restoreFocus(previous);
+        break;
+      default:
     }
 
-    throw error;
+    done.push(step.kind);
   }
 
   return {
     window: { title: window.title, process: window.process, width: window.width, height: window.height },
-    sent: {
-      focused: options.focus !== false,
-      keys: options.keys ?? [],
-      text: options.text ? `${options.text.length} chars` : undefined,
-      click: options.click,
-      moveTo: options.moveTo,
-    },
+    sent: done,
+    held: native.heldKeys(),
   };
 }
+
+export const focusWindow = native.focusWindow;
+export const restoreFocus = native.restoreFocus;
+export const foregroundWindow = native.foregroundWindow;
+export const heldKeys = native.heldKeys;
+export const releaseAllKeys = native.releaseAllKeys;

@@ -4,6 +4,8 @@ import { config } from '../config.js';
 import { rpc, health } from '../rpc.js';
 import { readLog, markLogRead } from '../logs.js';
 import { TARGET, READ_ONLY, MUTATES, text, fail, call } from '../helpers.js';
+import { oob, devcon } from '../transports.js';
+import { RconError } from '../oob.js';
 
 /**
  * The original tool set: connection, execution, world control, inventory,
@@ -17,28 +19,52 @@ export function registerCore(server) {
 server.registerTool(
   'health',
   {
-    title: 'Bridge health',
+    title: 'Health of every connection',
     description:
-      'Check that the FiveM server is up, sd-mcp is started and reachable, and see how many players are connected. Call this first when anything else fails.',
+      'One call that tells the layers apart: is the FXServer up (getinfo on the game port, no bridge needed), is sd-mcp started and reachable, does rcon accept our password, is a game client console connected. Call this first when anything else fails - each line names the fix.',
     inputSchema: {},
     annotations: READ_ONLY,
   },
   async () => {
+    const lines = [];
+
     try {
       const body = await health();
-
-      return text(
-        [
-          `bridge:   up (${config.rpcUrl})`,
-          `resource: ${body.resource} v${body.version}`,
-          `uptime:   ${body.uptimeSeconds}s`,
-          `players:  ${body.players}`,
-          `methods:  ${body.methods}`,
-        ].join('\n'),
+      lines.push(
+        `bridge:   up (${config.rpcUrl})`,
+        `resource: ${body.resource} v${body.version}, uptime ${body.uptimeSeconds}s, ${body.methods} methods`,
+        `players:  ${body.players}`,
       );
     } catch (error) {
-      return fail(error.message);
+      lines.push(`bridge:   down - ${error.message}`);
     }
+
+    try {
+      const info = await oob().getInfo();
+      lines.push(`server:   up - "${info.hostname}" ${info.clients}/${info.maxClients} players, build ${info.build} (getinfo ${oob().address})`);
+    } catch (error) {
+      lines.push(`server:   down - ${error.message}`);
+    }
+
+    if (!config.rconPassword) {
+      lines.push('rcon:     not configured (add rcon_password to server.cfg, or set FIVEM_RCON_PASSWORD; run_command then returns output and works without sd-mcp)');
+    } else {
+      try {
+        await oob().rcon(config.rconPassword, 'version');
+        lines.push(`rcon:     ok (password from ${config.rconPasswordSource})`);
+      } catch (error) {
+        lines.push(`rcon:     failed - ${error.message}`);
+      }
+    }
+
+    const console = await devcon().status();
+    lines.push(
+      console.connected
+        ? `client console: connected on ${console.host}:${console.port} (${console.commandLine})`
+        : `client console: disconnected - ${console.error}`,
+    );
+
+    return text(lines.join('\n'));
   },
 );
 
@@ -404,13 +430,36 @@ server.registerTool(
 server.registerTool(
   'run_command',
   {
-    title: 'Run a console command',
+    title: 'Run a server console command',
     description:
-      'Execute a server console command. Output is not returned directly - read it back with the `logs` tool.',
-    inputSchema: { command: z.string() },
+      'Execute a server console command. Over rcon (the default whenever FIVEM_RCON_PASSWORD is set) the command runs as system.console on the game port, needs no sd-mcp, and everything it prints comes back in the reply. Over the bridge nothing is returned and the output has to be read with `logs`. `auto` uses rcon when configured and falls back to the bridge if the game port does not answer.',
+    inputSchema: {
+      command: z.string(),
+      transport: z.enum(['auto', 'rcon', 'bridge']).optional().describe('Default auto.'),
+    },
     annotations: MUTATES,
   },
-  (args) => call('server.command', args),
+  async ({ command, transport = 'auto' }) => {
+    const viaRcon = transport === 'rcon' || (transport === 'auto' && Boolean(config.rconPassword));
+    let rconNote = '';
+
+    if (viaRcon) {
+      try {
+        const output = await oob().rcon(config.rconPassword, command);
+        const body = output.replace(/\s+$/, '');
+        return text(`[via rcon ${oob().address}] ${command}\n${body || '(printed nothing)'}`);
+      } catch (error) {
+        if (transport === 'rcon') return fail(error.message);
+        // auto: rcon is a bonus, not a gate - the bridge gets its turn, and the
+        // reason rcon did not work is reported so it can be fixed.
+        rconNote = `rcon unavailable (${error instanceof RconError ? error.message : `no reply from ${oob().address}`}); `;
+      }
+    }
+
+    const result = await call('server.command', { command });
+    if (!result.isError) result.content[0].text = `[${rconNote}via bridge; output goes to the server log - read it with logs]\n${result.content[0].text}`;
+    return result;
+  },
 );
 
 // -----------------------------------------------------------------------------

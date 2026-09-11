@@ -909,3 +909,144 @@ set sd_mcp_token "something-long-and-random"
 ```
 
 and match it in `.mcp.json` under `FIVEM_MCP_TOKEN`.
+
+## 14. The game port: `server_info` and `run_command` over rcon
+
+Everything above goes through sd-mcp, and sd-mcp is a resource - the first thing a
+restart, a broken `server.cfg` or a missing `ensure` takes away. The game port
+itself answers two things with nothing installed.
+
+### `server_info`
+
+A `getinfo` datagram on the game port (UDP, the same port as the HTTP bridge).
+Hostname, players, max clients, game build. No password.
+
+```
+server_info
+→ hostname: my dev box
+  players:  1/48
+  build:    3258 (sv_infoVersion)
+```
+
+This is the difference between "the server is down" and "the resource is not
+started": `health` prints both a `bridge:` and a `server:` line for that reason.
+
+### `run_command` over rcon
+
+```
+run_command { "command": "status" }
+→ [via rcon 127.0.0.1:30120] status
+  ...the actual output...
+```
+
+With `set rcon_password "..."` in `server.cfg` (read at startup - the convar is
+read-only afterwards, so a restart applies it), `run_command` uses rcon by default:
+the command runs as `system.console`, and **everything it prints comes back in the
+reply** - the bridge route could only ever say "read the log". Pass
+`transport: "bridge"` to force the old route, `"rcon"` to insist on the new one;
+`auto` falls back to the bridge when the game port does not answer.
+
+The password is read from the `server.cfg` next to `FIVEM_RESOURCES_DIR`;
+`FIVEM_RCON_PASSWORD` overrides. It cannot contain whitespace - the protocol splits
+on the first space. The server rate-limits rcon to 0.2/s (burst 5) until a password
+is accepted, so a wrong password shows up fast and a right one is never throttled.
+
+## 15. The client's own console: `client_console` and `client_command`
+
+A Legacy client listens on `127.0.0.1:29200` - `29300` for a `-cl2` second instance -
+and streams its console to anyone who connects. It is the live version of the
+`CitizenFX_log_*` file that `logs` reads, minus the flush delay, plus a way in.
+
+### `client_console`
+
+| Action | What it does |
+| --- | --- |
+| `read` | Recent lines, newest `limit` (default 200). Filter by `channel`, `contains`, `pattern`; page with `afterSeq` - every line carries its `seq` |
+| `wait` | Block until a line matches `pattern` (regex over `channel: message`), up to `timeoutMs` (60 s max per call - loop for longer). The assertion primitive: "did my resource print X?" |
+| `commands` | The console commands the client announced. The client sends its full list (about a thousand: `connect`, `disconnect`, `quit`, `cl_*`, what resources registered) only to the **first** connection after it starts; later connections see only commands registered since. Connect once, early, if the list matters |
+| `status` | Connected or not, which port, and the command line of the process on the other end (`-cl2` tells the bot from the human) |
+
+```
+client_console { "action": "wait", "pattern": "script:my-res.*ready", "timeoutMs": 15000 }
+→ matched /script:my-res.*ready/:
+  seq 1187  [script:my-res] client ready
+```
+
+The port follows `FIVEM_CLIENT_INSTANCE`: `bot` → 29300 only, `human` → 29200 only,
+`newest` → whichever answers. Pin it with `FIVEM_DEVCON_PORT`. The socket has no
+authentication and binds to loopback; nothing here needs more.
+
+### `client_command`
+
+Types into that console with full local privileges and returns what it printed
+(output is done after 400 ms of silence, `quietMs` to change).
+
+```
+client_command { "command": "connect 127.0.0.1:30120" }
+client_command { "command": "disconnect" }
+client_command { "command": "cl_drawfps 1" }
+```
+
+This is the console context - not chat. A `RegisterCommand` from a resource is
+reached with `interact` action `command`, or server-side with `run_command`.
+
+## 16. Starting and stopping the game: `launch_game`, `quit_game`
+
+```
+launch_game { "instance": "bot" }                 # FiveM.exe -cl2 +connect <server> +set sd_mcp_bot 1
+launch_game { "instance": "human", "server": "" } # a normal client, to the main menu
+quit_game   { "instance": "bot" }                 # `quit` over the console, then watch it exit
+quit_game   { "force": true }                     # kill the process tree
+```
+
+`launch_game` refuses when that instance is already running, and warns when a
+human client is up alongside a bot launch: only one client can own the CDP port
+13172, so the `nui_*` tools follow whoever got there first. Loading takes a while -
+follow with `client_console wait` for a join line, then `bot_ready`.
+
+## 17. `send_input`, in-process
+
+`send_input` no longer shells out to PowerShell per call. It uses Win32
+`SendInput` directly (koffi, a prebuilt FFI - no compiler), which changes what it
+can do:
+
+| Field | What it does |
+| --- | --- |
+| `keys` | Tap in order. Scan codes, which is what GTA's raw input requires |
+| `hold` / `release` | Press and leave down across calls - walk with `hold: ["w"]`, aim with `hold: ["rbutton"]`… later `release: ["w"]` or `"all"`. Held keys are released if this process exits |
+| `text` | Unicode events - the path a CEF field and the F8 console read |
+| `click` / `moveTo` | Window-relative, straight off a `window_capture` |
+| `moveBy` | Relative motion: turns the camera in-game |
+| `scroll` | Wheel clicks, positive up |
+| `restoreFocus` | Give focus back to the window that had it |
+
+The foreground rule is unchanged: the game is brought to the front and **nothing
+is sent if Windows refused**, because the keystrokes would otherwise land in the
+editor. `game_window` gained `focus`, `restore` and `release_keys` actions and
+reports `foreground` and `held`.
+
+## 18. Prompts
+
+Three playbooks ship as MCP prompts, so a client can run them by name instead of
+rediscovering the order:
+
+- **`edit_test_loop(resource, change?)`** - mark logs, `lua_check`, restart, error
+  scan on both consoles, then a real assertion. The loop from section 10.
+- **`test_resource(resource, expectations?)`** - ground state, static check, clean
+  restart, client half, scenario, evidence, PASS/FAIL table with UNVERIFIED rows
+  kept honest.
+- **`smoke_check`** - one sweep: bridge, server, rcon, console, logs, perf, window.
+  Diagnosis only.
+
+## 19. Tests
+
+```
+npm test
+```
+
+Offline, no GTA V: a fake FXServer game port (UDP `getinfo`/`rcon`, byte-exact),
+a fake client console socket (AINF/CHAN/CVAR/PRNT/CMND framing written from the
+CitizenFX source independently of the parser), the INPUT struct layout, the
+launch arguments, the input planner, and the MCP surface itself over an in-memory
+transport. CI runs it on Linux and Windows. The live regression suite
+(`npm run regression`) still needs the real thing.

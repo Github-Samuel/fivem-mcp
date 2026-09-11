@@ -21,6 +21,8 @@ const transport = new StdioClientTransport({
   command: process.execPath,
   args: [ENTRY],
   stderr: 'inherit',
+  // FIVEM_* overrides from the shell reach the server, as they do from .mcp.json.
+  env: process.env,
 });
 const client = new Client({ name: 'suite', version: '1.0.0' }, { capabilities: {} });
 await client.connect(transport);

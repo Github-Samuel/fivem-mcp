@@ -1,6 +1,6 @@
 {
   "name": "fivem-mcp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "MCP server for driving a live FiveM server and game client from Claude Code.",
@@ -11,13 +11,31 @@
     "smoke": "node scripts/smoke.js",
     "schemas": "node scripts/dump-schemas.mjs",
     "suite": "node scripts/run-suite.mjs",
-    "regression": "node scripts/run-suite.mjs scripts/regression.json"
+    "regression": "node scripts/run-suite.mjs scripts/regression.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "ci": "npm test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.18.0",
+    "koffi": "^3.2.0",
     "zod": "^3.25.0"
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "devDependencies": {
+    "vitest": "^2.1.9"
+  },
+  "bin": {
+    "fivem-mcp": "src/index.js"
+  },
+  "files": [
+    "src",
+    "scripts",
+    "scenarios",
+    "server.json",
+    "README.md",
+    "CAPABILITIES.md"
+  ]
 }
