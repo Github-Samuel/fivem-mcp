@@ -115,7 +115,8 @@ export async function main() {
   const server = http.createServer(async (req, res) => {
     if (req.headers['x-sandbox-token'] !== token) return send(res, 401, { error: 'bad token' });
 
-    lastActivity = Date.now();
+    // A status light polling in the background (Vibecoder's title bar) must not keep an idle daemon alive.
+    if (req.headers['x-sandbox-passive'] !== '1') lastActivity = Date.now();
     const url = new URL(req.url, 'http://localhost');
 
     try {
