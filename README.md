@@ -24,7 +24,7 @@ saved test scenarios, so Claude can edit a resource, reload it and prove it work
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
 - [Installation](#installation)
-- [Tool reference (all 91)](#tool-reference)
+- [Tool reference (all 97)](#tool-reference)
 - [Prompts](#prompts)
 - [Bridge methods (for batch and scenario)](#bridge-methods)
 - [Working with it](#working-with-it)
@@ -241,7 +241,7 @@ Copy the two resource folders over your server's copies again, restart sd-mcp
 (`restart_resource sd-mcp` works while the reloader runs), then restart Claude Code.
 
 <a id="tool-reference"></a>
-## Tool reference (all 91)
+## Tool reference (all 97)
 
 `target` is a player server id on every client-side tool. If you leave it out, the
 bot client is used when one is connected, otherwise the first connected player.
@@ -408,6 +408,19 @@ Parameters marked `*` are required; `a|b|c` lists the allowed values.
 | `launch_game` | Starts FiveM connected to a server, as the `-cl2` bot or a normal client; refuses if already running | `server`, `instance: bot\|human` |
 | `quit_game` | Quits a client gracefully (types `quit`), or kills its process tree with `force` | `instance: bot\|human`, `force` |
 
+### Sandbox client (6)
+
+A hidden, guarded bot client that runs while you play on the same PC. See [SANDBOX.md](SANDBOX.md).
+
+| Tool | What it does | Parameters |
+| --- | --- | --- |
+| `sandbox_start` | Starts the hidden bot (memory, CPU and GPU capped) connected to a server; refuses when the PC is short of memory | `server`, `gpu: dgpu\|igpu\|default` |
+| `sandbox_stop` | Kills the bot's process tree | |
+| `sandbox_status` | Phase, memory, the bot's processes, window state, focus steals, throttles, last exit | |
+| `sandbox_view` | A frame of the bot's game window, captured off-screen | `maxWidth` |
+| `sandbox_peek` | Shows the bot's window on the right screen edge, or hides it again | `on*` |
+| `sandbox_control` | Drives the bot through natives, never Windows input | `action*: press\|look\|walk\|halt\|command`, `control`, `ms`, `heading`, `pitch`, `x`, `y`, `command` |
+
 ## Prompts
 
 Ready-made playbooks Claude can run by name:
@@ -565,7 +578,9 @@ All optional. The defaults suit the PC this was built on, so set the paths for y
 | `FIVEM_CONSOLE_QUIET_MS` | `400` | A client command's output counts as done after this much silence |
 | `FIVEM_CONSOLE_COMMAND_TIMEOUT_MS` | `5000` | Max wait for a client command's output |
 | `FIVEM_NUI_DEBUG_URL` | `http://127.0.0.1:13172` | The game's CEF DevTools endpoint |
-| `FIVEM_EXECUTABLE` | `%LOCALAPPDATA%\FiveM\FiveM.exe` | What `launch_game` starts |
+| `FIVEM_EXECUTABLE` | `%LOCALAPPDATA%\FiveM\FiveM.exe` (or `FiveM (1).exe`) | What `launch_game` starts |
+| `FIVEM_SANDBOX_PORT` | `30199` | The sandbox daemon's local port |
+| `FIVEM_SANDBOX_<LIMIT>` | see [SANDBOX.md](SANDBOX.md) | Sandbox guard limits, e.g. `FIVEM_SANDBOX_KILL_AVAIL_GB`, `FIVEM_SANDBOX_BOT_CPU_PERCENT` |
 
 ### Server convars
 

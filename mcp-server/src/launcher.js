@@ -18,11 +18,31 @@ const run = promisify(execFile);
  * instances share one Rockstar account, so identifiers cannot.
  */
 
-export function fivemExecutable(env = process.env) {
+/**
+ * The launcher. Installers that find an old FiveM.exe in the way name the new
+ * one `FiveM (1).exe`, so the plain name is not a given.
+ */
+export function fivemExecutable(env = process.env, exists = fs.existsSync, list = safeList) {
   if (env.FIVEM_EXECUTABLE) return env.FIVEM_EXECUTABLE;
 
   const local = env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local');
-  return path.join(local, 'FiveM', 'FiveM.exe');
+  const dir = path.join(local, 'FiveM');
+  const plain = path.join(dir, 'FiveM.exe');
+  if (exists(plain)) return plain;
+
+  const numbered = list(dir).filter((name) => LAUNCHER_NAME.test(name.replace(/\.exe$/i, '')) && /\.exe$/i.test(name)).sort();
+  return numbered.length ? path.join(dir, numbered[0]) : plain;
+}
+
+/** `FiveM` or `FiveM (1)`: the launcher root, as opposed to its FiveM_* subprocesses. */
+export const LAUNCHER_NAME = /^FiveM( \(\d+\))?$/i;
+
+function safeList(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 export function buildLaunchArgs({ server, instance = 'human' } = {}) {
@@ -80,28 +100,34 @@ export async function listGameProcesses() {
   });
 }
 
-export async function launchGame({ server, instance = 'human' } = {}) {
+/** Hands the launcher to Explorer and returns; finding the process it became is the caller's job. */
+export async function startLauncher({ server, instance = 'human' } = {}) {
   const exe = fivemExecutable();
 
   if (!fs.existsSync(exe)) {
     throw new Error(`FiveM.exe not found at ${exe}. Set FIVEM_EXECUTABLE to the launcher's path.`);
   }
 
+  const args = buildLaunchArgs({ server, instance });
+  await launchFromShell(exe, args);
+  return { exe, args };
+}
+
+export async function launchGame({ server, instance = 'human' } = {}) {
   const running = (await listGameProcesses()).filter((p) => p.instance === instance);
   if (running.length) {
-    return { launched: false, reason: `a ${instance} client is already running (pid ${running[0].pid}, ${running[0].name})`, exe, processes: running };
+    return { launched: false, reason: `a ${instance} client is already running (pid ${running[0].pid}, ${running[0].name})`, exe: fivemExecutable(), processes: running };
   }
 
-  const args = buildLaunchArgs({ server, instance });
   const before = new Set((await listGameProcesses()).map((p) => p.pid));
-  await launchFromShell(exe, args);
+  const { exe, args } = await startLauncher({ server, instance });
 
   // Explorer does not report the pid it started; the new launcher root is the
   // plain FiveM process that was not there a moment ago.
   let pid = null;
   for (let attempt = 0; attempt < 20 && !pid; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 250));
-    pid = (await listGameProcesses()).find((p) => !before.has(p.pid) && p.name === 'FiveM' && p.instance === instance)?.pid ?? null;
+    pid = (await listGameProcesses()).find((p) => !before.has(p.pid) && LAUNCHER_NAME.test(p.name) && p.instance === instance)?.pid ?? null;
   }
 
   return { launched: true, exe, args, pid, devconPort: devconPortFor(instance) };

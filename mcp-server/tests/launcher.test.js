@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { buildLaunchArgs, devconPortFor, gameProcessPattern, classifyProcess } from '../src/launcher.js';
+import { buildLaunchArgs, devconPortFor, gameProcessPattern, classifyProcess, fivemExecutable, LAUNCHER_NAME } from '../src/launcher.js';
 
 describe('classifyProcess', () => {
   it('a cl2-prefixed name is the bot', () => {
@@ -44,5 +44,26 @@ describe('launch arguments', () => {
     expect(gameProcessPattern('bot').test('FiveM_b3258_GTAProcess')).toBe(false);
     expect(gameProcessPattern('human').test('FiveM_b3258_GTAProcess')).toBe(true);
     expect(gameProcessPattern('human').test('FiveM_cl2_b3258_GTAProcess')).toBe(false);
+  });
+});
+
+describe('fivemExecutable', () => {
+  const env = { LOCALAPPDATA: 'C:\\L' };
+
+  it('prefers FiveM.exe', () => {
+    expect(fivemExecutable(env, () => true, () => [])).toBe('C:\\L\\FiveM\\FiveM.exe');
+  });
+
+  it('falls back to the numbered launcher an installer left beside it', () => {
+    const list = () => ['FiveM (1).VisualElementsManifest.xml', 'FiveM (1).exe', 'FiveM bot.lnk', 'FiveM.app'];
+    expect(fivemExecutable(env, () => false, list)).toBe('C:\\L\\FiveM\\FiveM (1).exe');
+  });
+
+  it('FIVEM_EXECUTABLE wins', () => {
+    expect(fivemExecutable({ ...env, FIVEM_EXECUTABLE: 'D:\\x.exe' })).toBe('D:\\x.exe');
+  });
+
+  it('the launcher root name matches FiveM and FiveM (1), not its subprocesses', () => {
+    expect(['FiveM', 'FiveM (1)', 'FiveM_cl2_b3258_GTAProcess', 'FiveM_ChromeBrowser'].map((n) => LAUNCHER_NAME.test(n))).toEqual([true, true, false, false]);
   });
 });

@@ -3,11 +3,15 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-const ROOT = 'C:\\txData\\Qbox_6CE7D0.base\\mcp\\fivem-mcp';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// the checkout this script sits in, not a fixed install path
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const transport = new StdioClientTransport({
   command: 'node',
-  args: [`${ROOT}\\src\\index.js`],
+  args: [path.join(ROOT, 'src', 'index.js')],
   stderr: 'inherit',
   // FIVEM_* overrides from the shell reach the server, as they do from .mcp.json.
   env: process.env,

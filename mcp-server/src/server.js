@@ -10,6 +10,7 @@ import { registerNui } from './tools/nui.js';
 import { registerQuality } from './tools/quality.js';
 import { registerBuild } from './tools/build.js';
 import { registerConsole } from './tools/console.js';
+import { registerSandbox } from './tools/sandbox.js';
 import { registerPrompts } from './prompts.js';
 
 export const VERSION = '2.1.0';
@@ -46,6 +47,7 @@ export function buildServer() {
   registerNui(server);
   registerQuality(server);
   registerBuild(server);
+  registerSandbox(server);
   registerConsole(server);
   registerPrompts(server);
 
